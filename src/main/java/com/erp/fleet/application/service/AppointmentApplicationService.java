@@ -57,8 +57,10 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
             if (customerRepository.findById(customerId, tenantId).isEmpty()) {
                 throw new CustomerNotFoundException(cmd.customerId().toString());
             }
-            if (vehicleRepository.findById(vehicleId, tenantId).isEmpty()) {
-                throw new VehicleNotFoundException(cmd.vehicleId().toString());
+            var vehicle = vehicleRepository.findById(vehicleId, tenantId)
+                    .orElseThrow(() -> new VehicleNotFoundException(cmd.vehicleId().toString()));
+            if (vehicle.getCustomerId() != null && !vehicle.getCustomerId().getValue().equals(cmd.customerId())) {
+                throw new IllegalArgumentException("Vehicle does not belong to the specified customer");
             }
 
             Instant start = cmd.scheduledStart();
@@ -71,6 +73,7 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
                 throw new IllegalArgumentException("La fecha de fin debe ser posterior a la fecha de inicio");
             }
             if (operatingHoursCheckPort != null) {
+                operatingHoursCheckPort.assertBranchBelongsToWorkshop(cmd.branchId(), cmd.tenantId());
                 operatingHoursCheckPort.assertBranchOpenForSlot(cmd.branchId(), start, end);
             }
 

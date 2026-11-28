@@ -8,5 +8,7 @@ import java.util.UUID;
  */
 public interface OperatingHoursCheckPort {
 
+    void assertBranchBelongsToWorkshop(UUID branchId, UUID workshopId);
+
     void assertBranchOpenForSlot(UUID branchId, Instant scheduledStart, Instant scheduledEnd);
 }
