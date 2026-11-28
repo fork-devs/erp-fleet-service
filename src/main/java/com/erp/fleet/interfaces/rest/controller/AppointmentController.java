@@ -5,6 +5,7 @@ import com.erp.fleet.application.dto.command.ScheduleAppointmentCommand;
 import com.erp.fleet.application.dto.result.AppointmentResult;
 import com.erp.fleet.application.usecase.ManageAppointmentUseCase;
 import com.erp.fleet.application.usecase.ScheduleAppointmentUseCase;
+import com.erp.fleet.infrastructure.security.MultiTenancySecurityService;
 import com.erp.fleet.interfaces.rest.dto.request.CancelAppointmentRequest;
 import com.erp.fleet.interfaces.rest.dto.request.CreateAppointmentRequest;
 import com.erp.fleet.interfaces.rest.dto.request.UpdateAppointmentRequest;
@@ -13,8 +14,10 @@ import com.erp.fleet.interfaces.rest.support.CurrentTenant;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -31,6 +34,9 @@ public class AppointmentController {
     private final ScheduleAppointmentUseCase scheduleAppointmentUseCase;
     private final ManageAppointmentUseCase manageAppointmentUseCase;
 
+    @Autowired(required = false)
+    private MultiTenancySecurityService securityService;
+
     public AppointmentController(ScheduleAppointmentUseCase scheduleAppointmentUseCase,
                                  ManageAppointmentUseCase manageAppointmentUseCase) {
         this.scheduleAppointmentUseCase = scheduleAppointmentUseCase;
@@ -38,7 +44,7 @@ public class AppointmentController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR')")
+    @PreAuthorize("isAuthenticated() and @multiTenancySecurityService.canCreateAppointment(#request.branchId(), #request.customerId())")
     @Operation(summary = "Schedule appointment", description = "Books a new workshop appointment for customer and vehicle")
     public ResponseEntity<AppointmentResponse> schedule(@Valid @RequestBody CreateAppointmentRequest request) {
         ScheduleAppointmentCommand command = new ScheduleAppointmentCommand(
@@ -55,7 +61,7 @@ public class AppointmentController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "List appointments", description = "Lists workshop appointments filtered by branch, customer, vehicle, or status")
     public ResponseEntity<List<AppointmentResponse>> list(
             @RequestParam(required = false) UUID branchId,
@@ -63,6 +69,17 @@ public class AppointmentController {
             @RequestParam(required = false) UUID vehicleId,
             @RequestParam(required = false) String status
     ) {
+        if (branchId == null && customerId == null && vehicleId == null) {
+            throw new IllegalArgumentException("At least one filter (branchId, customerId, or vehicleId) is required");
+        }
+        if (securityService != null) {
+            if (branchId != null && !securityService.isAuthorizedForBranch(branchId)) {
+                throw new AccessDeniedException("Access denied for branch: " + branchId);
+            }
+            if (branchId == null && customerId != null && !securityService.isAuthorizedForOwnCustomer(customerId)) {
+                throw new AccessDeniedException("Access denied for customer: " + customerId);
+            }
+        }
         List<AppointmentResult> results = manageAppointmentUseCase.list(
                 CurrentTenant.id(), branchId, customerId, vehicleId, status
         );
@@ -70,10 +87,15 @@ public class AppointmentController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get appointment by ID")
     public ResponseEntity<AppointmentResponse> getById(@PathVariable UUID id) {
         AppointmentResult result = manageAppointmentUseCase.getById(id, CurrentTenant.id());
+        if (securityService != null
+                && !securityService.isAuthorizedForBranch(result.branchId())
+                && !securityService.isAuthorizedForOwnCustomer(result.customerId())) {
+            throw new AccessDeniedException("Access denied for appointment: " + id);
+        }
         return ResponseEntity.ok(AppointmentResponse.from(result));
     }
 
