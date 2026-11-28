@@ -13,9 +13,11 @@ import com.erp.fleet.domain.model.Appointment;
 import com.erp.fleet.domain.model.AppointmentStatus;
 import com.erp.fleet.domain.port.AppointmentRepositoryPort;
 import com.erp.fleet.domain.port.CustomerRepositoryPort;
+import com.erp.fleet.domain.port.OperatingHoursCheckPort;
 import com.erp.fleet.domain.port.UnitOfWork;
 import com.erp.fleet.domain.port.VehicleRepositoryPort;
 import com.erp.fleet.domain.valueobject.*;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.Instant;
 import java.util.List;
@@ -27,6 +29,7 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
     private final CustomerRepositoryPort customerRepository;
     private final VehicleRepositoryPort vehicleRepository;
     private final UnitOfWork unitOfWork;
+    private OperatingHoursCheckPort operatingHoursCheckPort;
 
     public AppointmentApplicationService(AppointmentRepositoryPort appointmentRepository,
                                          CustomerRepositoryPort customerRepository,
@@ -36,6 +39,11 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
         this.customerRepository = customerRepository;
         this.vehicleRepository = vehicleRepository;
         this.unitOfWork = unitOfWork;
+    }
+
+    @Autowired(required = false)
+    public void setOperatingHoursCheckPort(OperatingHoursCheckPort operatingHoursCheckPort) {
+        this.operatingHoursCheckPort = operatingHoursCheckPort;
     }
 
     @Override
@@ -61,6 +69,9 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
             }
             if (!end.isAfter(start)) {
                 throw new IllegalArgumentException("La fecha de fin debe ser posterior a la fecha de inicio");
+            }
+            if (operatingHoursCheckPort != null) {
+                operatingHoursCheckPort.assertBranchOpenForSlot(cmd.branchId(), start, end);
             }
 
             if (appointmentRepository.hasOverlappingAppointment(tenantId, vehicleId, start, end, null)) {
@@ -89,8 +100,7 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
         BranchId bId = branchId != null ? new BranchId(branchId) : null;
         CustomerId cId = customerId != null ? new CustomerId(customerId) : null;
         VehicleId vId = vehicleId != null ? new VehicleId(vehicleId) : null;
-        AppointmentStatus st = (status != null && !status.trim().isEmpty())
-                ? AppointmentStatus.valueOf(status.trim().toUpperCase()) : null;
+        AppointmentStatus st = AppointmentStatus.fromString(status);
 
         List<Appointment> list = appointmentRepository.findWithFilters(tId, bId, cId, vId, st);
         return list.stream().map(AppointmentResult::from).toList();
@@ -110,6 +120,9 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
 
             if (!end.isAfter(start)) {
                 throw new IllegalArgumentException("La fecha de fin debe ser posterior a la fecha de inicio");
+            }
+            if (operatingHoursCheckPort != null) {
+                operatingHoursCheckPort.assertBranchOpenForSlot(cmd.branchId(), start, end);
             }
 
             if (appointmentRepository.hasOverlappingAppointment(tenantId, appointment.getVehicleId(), start, end, appointmentId)) {

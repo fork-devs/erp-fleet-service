@@ -11,4 +11,6 @@ public interface SpringDataCustomerRepository extends JpaRepository<CustomerJpaE
     List<CustomerJpaEntity> findAllByTenantId(UUID tenantId);
     Optional<CustomerJpaEntity> findByIdAndTenantId(UUID id, UUID tenantId);
     boolean existsByDocNumberAndTenantId(String docNumber, UUID tenantId);
+    Optional<CustomerJpaEntity> findFirstByUserId(UUID userId);
+    Optional<CustomerJpaEntity> findFirstByDocNumber(String docNumber);
 }

@@ -46,6 +46,12 @@ public class CustomerJpaEntity {
     @Column(name = "next_validation_at")
     private Instant nextValidationAt;
 
+    @Column(name = "user_id")
+    private UUID userId;
+
+    @Column(name = "profile_image_url", length = 500)
+    private String profileImageUrl;
+
     public CustomerJpaEntity() {}
 
     public CustomerJpaEntity(UUID id, UUID tenantId, String fullName, String email, String phone,
@@ -96,4 +102,8 @@ public class CustomerJpaEntity {
     public void setValidationAttempts(int validationAttempts) { this.validationAttempts = validationAttempts; }
     public Instant getNextValidationAt() { return nextValidationAt; }
     public void setNextValidationAt(Instant nextValidationAt) { this.nextValidationAt = nextValidationAt; }
+    public UUID getUserId() { return userId; }
+    public void setUserId(UUID userId) { this.userId = userId; }
+    public String getProfileImageUrl() { return profileImageUrl; }
+    public void setProfileImageUrl(String profileImageUrl) { this.profileImageUrl = profileImageUrl; }
 }
