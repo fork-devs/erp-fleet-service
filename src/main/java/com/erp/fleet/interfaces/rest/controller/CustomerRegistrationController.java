@@ -66,6 +66,9 @@ public class CustomerRegistrationController {
         if (branchId != null && !securityService.isAuthorizedForBranch(branchId)) {
             throw new AccessDeniedException("Access denied for branch: " + branchId);
         }
+        if (branchId == null && customerId != null && !securityService.isAuthorizedForOwnCustomer(customerId)) {
+            throw new AccessDeniedException("Access denied for customer: " + customerId);
+        }
 
         List<CustomerRegistrationResult> results = getUseCase.list(CurrentTenant.id(), branchId, customerId, status);
         return ResponseEntity.ok(results.stream().map(CustomerRegistrationResponse::from).toList());
@@ -76,8 +79,9 @@ public class CustomerRegistrationController {
     @Operation(summary = "Get customer registration by ID")
     public ResponseEntity<CustomerRegistrationResponse> getById(@PathVariable UUID registrationId) {
         CustomerRegistrationResult result = getUseCase.getById(registrationId, CurrentTenant.id());
-        if (!securityService.isAuthorizedForBranch(result.branchId())) {
-            throw new AccessDeniedException("Access denied for branch: " + result.branchId());
+        if (!securityService.isAuthorizedForBranch(result.branchId())
+                && !securityService.isAuthorizedForOwnCustomer(result.customerId())) {
+            throw new AccessDeniedException("Access denied for registration: " + registrationId);
         }
         return ResponseEntity.ok(CustomerRegistrationResponse.from(result));
     }
