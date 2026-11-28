@@ -49,3 +49,55 @@ Feature: Service Appointments, Bay Confirmation, and Physical Check-in
       """
     Then the response status code should be 409
     And the JSON response should contain an error message indicating time slot or bay capacity conflict
+
+  @US12 @happy-path @b2c-customer
+  # User Story: US12 - Allow customer to schedule an appointment for their own vehicle in an associated branch
+  Scenario: Customer schedules an appointment for their own vehicle at an open workshop branch
+    Given an authenticated user with role "CUSTOMER" and userId "customer-uuid-01" in tenant "tenant-lima-01"
+    And vehicle "vehicle-uuid-01" belongs to customer "customer-uuid-01" and branch "branch-uuid-01" belongs to the workshop
+    When the client sends a "POST" request to "/api/v1/appointments" with JSON payload:
+      """
+      {
+        "branchId": "branch-uuid-01",
+        "customerId": "customer-uuid-01",
+        "vehicleId": "vehicle-uuid-01",
+        "scheduledAt": "2026-12-01T10:00:00Z",
+        "serviceType": "General Inspection"
+      }
+      """
+    Then the response status code should be 201
+    And the JSON response field "status" should equal "SCHEDULED"
+
+  @US12 @negative @b2c-customer-overlap
+  # User Story: US12 - Prevent the same customer from booking overlapping appointments across different branches
+  Scenario: Customer scheduling a second appointment at the same date and time in another branch returns HTTP 409
+    Given an authenticated user with role "CUSTOMER" and userId "customer-uuid-01" in tenant "tenant-lima-01"
+    And customer "customer-uuid-01" already has an active appointment at "2026-12-01T10:00:00Z" in "branch-uuid-01"
+    When the client sends a "POST" request to "/api/v1/appointments" with JSON payload:
+      """
+      {
+        "branchId": "branch-uuid-02",
+        "customerId": "customer-uuid-01",
+        "vehicleId": "vehicle-uuid-01",
+        "scheduledAt": "2026-12-01T10:00:00Z",
+        "serviceType": "Brake Check"
+      }
+      """
+    Then the response status code should be 409
+
+  @US12 @negative @b2c-vehicle-ownership
+  # User Story: US12 - Reject appointment when vehicle does not belong to customerId
+  Scenario: Scheduling an appointment with a vehicle owned by another customer returns HTTP 422
+    Given an authenticated user with role "SERVICE_ADVISOR" in tenant "tenant-lima-01"
+    And vehicle "vehicle-uuid-99" belongs to "customer-uuid-02" instead of "customer-uuid-01"
+    When the client sends a "POST" request to "/api/v1/appointments" with JSON payload:
+      """
+      {
+        "branchId": "branch-uuid-01",
+        "customerId": "customer-uuid-01",
+        "vehicleId": "vehicle-uuid-99",
+        "scheduledAt": "2026-12-02T11:00:00Z",
+        "serviceType": "Diagnostics"
+      }
+      """
+    Then the response status code should be 422
