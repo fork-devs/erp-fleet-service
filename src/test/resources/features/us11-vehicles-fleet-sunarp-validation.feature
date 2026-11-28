@@ -49,3 +49,42 @@ Feature: Vehicle Fleet Management and SUNARP Plate/VIN Validation
       """
     Then the response status code should be 409
     And the JSON response should contain an error message indicating license plate already exists
+
+  @US11 @happy-path @b2c-customer
+  # User Story: US11 - Allow authenticated customer to register multiple vehicles and list own fleet
+  Scenario: Customer registers a personal vehicle and lists their vehicles via /api/v1/vehicles/me
+    Given an authenticated user with role "CUSTOMER" and userId "customer-uuid-01" in tenant "tenant-lima-01"
+    When the client sends a "POST" request to "/api/v1/vehicles" with JSON payload:
+      """
+      {
+        "customerId": "customer-uuid-01",
+        "licensePlate": "XYZ-789",
+        "vin": "1HGBH41JXMN109999",
+        "brand": "Mazda",
+        "model": "CX-5",
+        "year": 2024,
+        "mileage": 12000
+      }
+      """
+    Then the response status code should be 201
+    When the client sends a "GET" request to "/api/v1/vehicles/me"
+    Then the response status code should be 200
+    And the JSON response should include vehicle with licensePlate "XYZ-789"
+
+  @US11 @negative @b2c-customer
+  # User Story: US11 - Reject vehicle registration by customer for another customerId
+  Scenario: Customer attempting to register a vehicle for another customer returns HTTP 403 Forbidden
+    Given an authenticated user with role "CUSTOMER" and userId "customer-uuid-01" in tenant "tenant-lima-01"
+    When the client sends a "POST" request to "/api/v1/vehicles" with JSON payload:
+      """
+      {
+        "customerId": "customer-uuid-02",
+        "licensePlate": "OTH-111",
+        "vin": "1HGBH41JXMN108888",
+        "brand": "Kia",
+        "model": "Rio",
+        "year": 2021,
+        "mileage": 25000
+      }
+      """
+    Then the response status code should be 403
