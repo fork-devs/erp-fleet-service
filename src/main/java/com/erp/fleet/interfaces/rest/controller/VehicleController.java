@@ -10,8 +10,11 @@ import com.erp.fleet.application.usecase.RetryValidationUseCase;
 import com.erp.fleet.application.usecase.UpdateVehicleUseCase;
 import com.erp.fleet.domain.exception.VehicleNotFoundException;
 import com.erp.fleet.infrastructure.adapter.external.MediaUploadClient;
+import com.erp.fleet.infrastructure.persistence.entity.CustomerJpaEntity;
 import com.erp.fleet.infrastructure.persistence.entity.VehicleJpaEntity;
+import com.erp.fleet.infrastructure.persistence.repository.SpringDataCustomerRepository;
 import com.erp.fleet.infrastructure.persistence.repository.SpringDataVehicleRepository;
+import com.erp.fleet.infrastructure.security.MultiTenancySecurityService;
 import com.erp.fleet.interfaces.rest.dto.request.RegisterVehicleRequest;
 import com.erp.fleet.interfaces.rest.dto.request.UpdateVehicleRequest;
 import com.erp.fleet.interfaces.rest.dto.response.VehicleResponse;
@@ -23,7 +26,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -60,6 +65,12 @@ public class VehicleController {
     @Autowired(required = false)
     private SpringDataVehicleRepository vehicleRepository;
 
+    @Autowired(required = false)
+    private SpringDataCustomerRepository customerRepository;
+
+    @Autowired(required = false)
+    private MultiTenancySecurityService securityService;
+
     public VehicleController(RegisterVehicleUseCase registerVehicleUseCase,
                              GetVehicleUseCase getVehicleUseCase,
                              UpdateVehicleUseCase updateVehicleUseCase,
@@ -81,7 +92,7 @@ public class VehicleController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR')")
+    @PreAuthorize("isAuthenticated() and @multiTenancySecurityService.canManageVehicle(#request.customerId())")
     @Operation(summary = "Register vehicle", description = "Registers a vehicle assigned to a customer. Initiates asynchronous plate validation.")
     public ResponseEntity<VehicleResponse> register(@Valid @RequestBody RegisterVehicleRequest request) {
         VehicleResult result = registerVehicleUseCase.register(
@@ -91,22 +102,48 @@ public class VehicleController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Get vehicle by ID")
     public ResponseEntity<VehicleResponse> getById(@PathVariable UUID id) {
-        return ResponseEntity.ok(toResponse(getVehicleUseCase.getById(id, CurrentTenant.id())));
+        VehicleResult result = getVehicleUseCase.getById(id, CurrentTenant.id());
+        if (securityService != null && !securityService.canViewCustomerVehicles(result.customerId())) {
+            throw new AccessDeniedException("Access denied for vehicle: " + id);
+        }
+        return ResponseEntity.ok(toResponse(result));
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
-    @Operation(summary = "List all active vehicles of the workshop")
-    public ResponseEntity<List<VehicleResponse>> listAll() {
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "List active vehicles (all for workshop staff, or filtered by customerId)")
+    public ResponseEntity<List<VehicleResponse>> listAll(@RequestParam(required = false) UUID customerId) {
+        if (customerId != null) {
+            if (securityService != null && !securityService.canViewCustomerVehicles(customerId)) {
+                throw new AccessDeniedException("Access denied for customer vehicles: " + customerId);
+            }
+            return ResponseEntity.ok(getVehicleUseCase.listByCustomer(customerId, CurrentTenant.id()).stream()
+                    .map(this::toResponse).collect(Collectors.toList()));
+        }
+        if (customerId == null && securityService != null && !securityService.isStaff()) {
+            throw new AccessDeniedException("Customers can only list their own vehicles");
+        }
         return ResponseEntity.ok(getVehicleUseCase.listAll(CurrentTenant.id()).stream()
                 .map(this::toResponse).collect(Collectors.toList()));
     }
 
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "List authenticated customer's own vehicles")
+    public ResponseEntity<List<VehicleResponse>> listMyVehicles(Authentication auth) {
+        UUID userId = UUID.fromString(auth.getName().trim());
+        UUID customerId = customerRepository != null
+                ? customerRepository.findFirstByUserId(userId).map(CustomerJpaEntity::getId).orElse(userId)
+                : userId;
+        return ResponseEntity.ok(getVehicleUseCase.listByCustomer(customerId, CurrentTenant.id()).stream()
+                .map(this::toResponse).collect(Collectors.toList()));
+    }
+
     @GetMapping("/customer/{customerId}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR', 'TECHNICIAN', 'MECANICO')")
+    @PreAuthorize("isAuthenticated() and @multiTenancySecurityService.canViewCustomerVehicles(#customerId)")
     @Operation(summary = "List vehicles belonging to a specific customer")
     public ResponseEntity<List<VehicleResponse>> listByCustomer(@PathVariable UUID customerId) {
         return ResponseEntity.ok(getVehicleUseCase.listByCustomer(customerId, CurrentTenant.id()).stream()
@@ -114,11 +151,15 @@ public class VehicleController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR')")
+    @PreAuthorize("isAuthenticated()")
     @Operation(summary = "Update vehicle technical details")
     public ResponseEntity<VehicleResponse> update(
             @PathVariable UUID id,
             @RequestBody UpdateVehicleRequest request) {
+        VehicleResult existing = getVehicleUseCase.getById(id, CurrentTenant.id());
+        if (securityService != null && !securityService.canManageVehicle(existing.customerId())) {
+            throw new AccessDeniedException("Access denied for updating vehicle: " + id);
+        }
         VehicleResult result = updateVehicleUseCase.update(
                 new UpdateVehicleCommand(id, CurrentTenant.id(), request.brand(), request.model(), request.year(), request.vin()));
         return ResponseEntity.ok(toResponse(result));
