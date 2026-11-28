@@ -29,10 +29,31 @@ public class HttpOperatingHoursAdapter implements OperatingHoursCheckPort {
             String reason
     ) {}
 
+    public record BranchSummaryPayload(UUID id, UUID workshopId) {}
+
     private final RestClient restClient;
 
     public HttpOperatingHoursAdapter(@Value("${erp.tenant.url:http://erp-tenant-service:8082}") String tenantUrl) {
         this.restClient = RestClient.builder().baseUrl(tenantUrl).build();
+    }
+
+    @Override
+    public void assertBranchBelongsToWorkshop(UUID branchId, UUID workshopId) {
+        BranchSummaryPayload branch;
+        try {
+            branch = restClient.get()
+                    .uri("/api/v1/branches/{branchId}", branchId)
+                    .retrieve()
+                    .body(BranchSummaryPayload.class);
+        } catch (org.springframework.web.client.HttpClientErrorException.NotFound nf) {
+            throw new IllegalArgumentException("Branch not found: " + branchId);
+        } catch (Exception ex) {
+            log.debug("Branch ownership check skipped for branch {} (tenant service unreachable): {}", branchId, ex.getMessage());
+            return;
+        }
+        if (branch != null && branch.workshopId() != null && !branch.workshopId().equals(workshopId)) {
+            throw new IllegalArgumentException("Branch " + branchId + " does not belong to workshop " + workshopId);
+        }
     }
 
     @Override

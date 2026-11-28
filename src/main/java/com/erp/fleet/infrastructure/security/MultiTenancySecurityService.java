@@ -84,6 +84,60 @@ public class MultiTenancySecurityService {
     }
 
     /**
+     * Returns true when caller holds any workshop staff or platform admin role.
+     */
+    public boolean isStaff() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        return hasRole(auth, "SUPERADMIN") || hasRole(auth, "ADMIN")
+                || hasRole(auth, "OWNER") || hasRole(auth, "WORKSHOP_ADMIN")
+                || hasRole(auth, "ADMIN_TALLER") || hasRole(auth, "SERVICE_ADVISOR")
+                || hasRole(auth, "ASESOR") || hasRole(auth, "TECHNICIAN")
+                || hasRole(auth, "MECANICO") || hasRole(auth, "BRANCH_MANAGER")
+                || hasRole(auth, "SECRETARY");
+    }
+
+    /**
+     * Authorizes creating/updating a vehicle for staff or for the owning customer (B2C).
+     */
+    public boolean canManageVehicle(UUID customerId) {
+        if (customerId == null) {
+            return false;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        if (hasRole(auth, "SUPERADMIN") || hasRole(auth, "ADMIN")
+                || hasRole(auth, "OWNER") || hasRole(auth, "WORKSHOP_ADMIN")
+                || hasRole(auth, "ADMIN_TALLER") || hasRole(auth, "SERVICE_ADVISOR")
+                || hasRole(auth, "ASESOR")) {
+            return true;
+        }
+        return (hasRole(auth, "CUSTOMER") || hasRole(auth, "CLIENTE") || hasRole(auth, "USER"))
+                && isAuthorizedForOwnCustomer(customerId);
+    }
+
+    /**
+     * Authorizes reading customer vehicles for workshop staff or for the owning customer (B2C).
+     */
+    public boolean canViewCustomerVehicles(UUID customerId) {
+        if (customerId == null) {
+            return false;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        if (canManageVehicle(customerId) || hasRole(auth, "TECHNICIAN") || hasRole(auth, "MECANICO")) {
+            return true;
+        }
+        return isAuthorizedForOwnCustomer(customerId);
+    }
+
+    /**
      * Checks if caller is authorized for the given branch.
      */
     public boolean isAuthorizedForBranch(UUID branchId) {
