@@ -15,8 +15,27 @@ public record VehicleResponse(
         String validationStatus,
         String status,
         Instant createdAt,
-        String imageUrl
+        String imageUrl,
+        String customerName,
+        String customerPhone
 ) {
+    public VehicleResponse(
+            UUID id,
+            UUID tenantId,
+            UUID customerId,
+            String plate,
+            String brand,
+            String model,
+            Integer year,
+            String vin,
+            String validationStatus,
+            String status,
+            Instant createdAt,
+            String imageUrl
+    ) {
+        this(id, tenantId, customerId, plate, brand, model, year, vin, validationStatus, status, createdAt, imageUrl, null, null);
+    }
+
     public VehicleResponse(
             UUID id,
             UUID tenantId,
@@ -30,6 +49,6 @@ public record VehicleResponse(
             String status,
             Instant createdAt
     ) {
-        this(id, tenantId, customerId, plate, brand, model, year, vin, validationStatus, status, createdAt, null);
+        this(id, tenantId, customerId, plate, brand, model, year, vin, validationStatus, status, createdAt, null, null, null);
     }
 }
