@@ -3,6 +3,7 @@ package com.erp.fleet.application.service;
 import com.erp.fleet.application.dto.command.ScheduleAppointmentCommand;
 import com.erp.fleet.domain.model.Customer;
 import com.erp.fleet.domain.model.Vehicle;
+import com.erp.fleet.domain.port.AppointmentNotificationPort;
 import com.erp.fleet.domain.port.AppointmentRepositoryPort;
 import com.erp.fleet.domain.port.CustomerRepositoryPort;
 import com.erp.fleet.domain.port.OperatingHoursCheckPort;
@@ -53,7 +54,8 @@ class AppointmentIntegrityTest {
         when(vehicleRepo.findById(new VehicleId(vehicleId), new TenantId(tenantId)))
                 .thenReturn(Optional.of(vehicle));
 
-        AppointmentApplicationService service = new AppointmentApplicationService(appointmentRepo, customerRepo, vehicleRepo, uow);
+        AppointmentApplicationService service = new AppointmentApplicationService(appointmentRepo, customerRepo, vehicleRepo, uow,
+                mock(WorkshopAppointmentResources.class), mock(AppointmentNotificationPort.class));
 
         ScheduleAppointmentCommand cmd = new ScheduleAppointmentCommand(
                 tenantId, branchId, requestingCustomerId, vehicleId,
@@ -90,7 +92,8 @@ class AppointmentIntegrityTest {
         doThrow(new IllegalArgumentException("Branch does not belong to workshop"))
                 .when(operatingHoursCheckPort).assertBranchBelongsToWorkshop(foreignBranchId, tenantId);
 
-        AppointmentApplicationService service = new AppointmentApplicationService(appointmentRepo, customerRepo, vehicleRepo, uow);
+        AppointmentApplicationService service = new AppointmentApplicationService(appointmentRepo, customerRepo, vehicleRepo, uow,
+                mock(WorkshopAppointmentResources.class), mock(AppointmentNotificationPort.class));
         service.setOperatingHoursCheckPort(operatingHoursCheckPort);
 
         ScheduleAppointmentCommand cmd = new ScheduleAppointmentCommand(
