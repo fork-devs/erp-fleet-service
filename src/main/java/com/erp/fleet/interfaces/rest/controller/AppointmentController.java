@@ -19,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -62,6 +63,7 @@ public class AppointmentController {
 
     @GetMapping
     @PreAuthorize("isAuthenticated()")
+    @Transactional(readOnly = true)
     @Operation(summary = "List appointments", description = "Lists workshop appointments filtered by branch, customer, vehicle, or status")
     public ResponseEntity<List<AppointmentResponse>> list(
             @RequestParam(required = false) UUID branchId,
@@ -88,6 +90,7 @@ public class AppointmentController {
 
     @GetMapping("/{id}")
     @PreAuthorize("isAuthenticated()")
+    @Transactional(readOnly = true)
     @Operation(summary = "Get appointment by ID")
     public ResponseEntity<AppointmentResponse> getById(@PathVariable UUID id) {
         AppointmentResult result = manageAppointmentUseCase.getById(id, CurrentTenant.id());
