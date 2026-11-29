@@ -92,21 +92,25 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
 
     @Override
     public AppointmentResult getById(UUID appointmentId, UUID tenantId) {
-        Appointment appointment = appointmentRepository.findById(new AppointmentId(appointmentId), new TenantId(tenantId))
-                .orElseThrow(() -> new AppointmentNotFoundException(appointmentId.toString()));
-        return AppointmentResult.from(appointment);
+        return unitOfWork.callInTransaction(() -> {
+            Appointment appointment = appointmentRepository.findById(new AppointmentId(appointmentId), new TenantId(tenantId))
+                    .orElseThrow(() -> new AppointmentNotFoundException(appointmentId.toString()));
+            return AppointmentResult.from(appointment);
+        });
     }
 
     @Override
     public List<AppointmentResult> list(UUID tenantId, UUID branchId, UUID customerId, UUID vehicleId, String status) {
-        TenantId tId = new TenantId(tenantId);
-        BranchId bId = branchId != null ? new BranchId(branchId) : null;
-        CustomerId cId = customerId != null ? new CustomerId(customerId) : null;
-        VehicleId vId = vehicleId != null ? new VehicleId(vehicleId) : null;
-        AppointmentStatus st = AppointmentStatus.fromString(status);
+        return unitOfWork.callInTransaction(() -> {
+            TenantId tId = new TenantId(tenantId);
+            BranchId bId = branchId != null ? new BranchId(branchId) : null;
+            CustomerId cId = customerId != null ? new CustomerId(customerId) : null;
+            VehicleId vId = vehicleId != null ? new VehicleId(vehicleId) : null;
+            AppointmentStatus st = AppointmentStatus.fromString(status);
 
-        List<Appointment> list = appointmentRepository.findWithFilters(tId, bId, cId, vId, st);
-        return list.stream().map(AppointmentResult::from).toList();
+            List<Appointment> list = appointmentRepository.findWithFilters(tId, bId, cId, vId, st);
+            return list.stream().map(AppointmentResult::from).toList();
+        });
     }
 
     @Override
