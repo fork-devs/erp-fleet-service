@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/v1/fleet/appointments/resources")
+@RequestMapping({"/api/v1/appointments/resources", "/api/v1/fleet/appointments/resources"})
 public class WorkshopAppointmentResourcesController {
     private final WorkshopAppointmentResources resources;
     private final BranchDirectory branches;
@@ -26,13 +26,15 @@ public class WorkshopAppointmentResourcesController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR') "
+            + "and @multiTenancySecurityService.isAuthorizedForBranch(#branchId)")
     public WorkshopAppointmentResources.Options list(@RequestParam UUID branchId) {
         return resources.list(CurrentTenant.id(), branchId);
     }
 
     @PutMapping("/bays/{number}")
-    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER')")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER') "
+            + "and @multiTenancySecurityService.isAuthorizedForBranch(#branchId)")
     public Bay save(
             @RequestParam UUID branchId, @PathVariable @Positive int number,
             @Valid @RequestBody BayName request,

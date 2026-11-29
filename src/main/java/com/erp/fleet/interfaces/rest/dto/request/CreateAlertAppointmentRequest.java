@@ -13,6 +13,6 @@ public record CreateAlertAppointmentRequest(
         @NotNull Instant scheduledStart,
         @NotNull Instant scheduledEnd,
         @Size(max = 500) String notes,
-        @Positive Integer bayNumber,
-        UUID technicianId
+        @NotNull @Positive Integer bayNumber,
+        @NotNull UUID technicianId
 ) {}

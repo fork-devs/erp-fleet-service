@@ -61,7 +61,7 @@ spring:
       timeout: 2s
 
 erp:
-  tenant-service:
+  tenant:
     url: ${TENANT_SERVICE_URL:http://erp-tenant-service:8082}
   appointment-email:
     enabled: ${APPOINTMENT_EMAIL_ENABLED:false}

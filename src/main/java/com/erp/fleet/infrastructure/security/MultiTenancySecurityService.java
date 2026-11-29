@@ -3,8 +3,11 @@ package com.erp.fleet.infrastructure.security;
 import com.erp.fleet.domain.exception.StaffHierarchyViolationException;
 import com.erp.fleet.domain.model.EmployeeRegistrationStatus;
 import com.erp.fleet.domain.model.EmployeeRole;
+import com.erp.fleet.infrastructure.persistence.entity.CustomerJpaEntity;
+import com.erp.fleet.infrastructure.persistence.repository.SpringDataCustomerRepository;
 import com.erp.fleet.infrastructure.persistence.repository.SpringDataEmployeeRegistrationRepository;
 import com.erp.fleet.infrastructure.persistence.rls.TenantContextHolder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -24,9 +27,114 @@ import java.util.UUID;
 public class MultiTenancySecurityService {
 
     private final SpringDataEmployeeRegistrationRepository employeeRegistrationRepository;
+    private SpringDataCustomerRepository customerRepository;
 
     public MultiTenancySecurityService(SpringDataEmployeeRegistrationRepository employeeRegistrationRepository) {
         this.employeeRegistrationRepository = employeeRegistrationRepository;
+    }
+
+    @Autowired(required = false)
+    public void setCustomerRepository(SpringDataCustomerRepository customerRepository) {
+        this.customerRepository = customerRepository;
+    }
+
+    /**
+     * Checks if caller is the owning customer (self-service) or a platform admin.
+     */
+    public boolean isAuthorizedForOwnCustomer(UUID customerId) {
+        if (customerId == null) {
+            return false;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        if (hasRole(auth, "SUPERADMIN") || hasRole(auth, "ADMIN")) {
+            return true;
+        }
+        UUID userId = getUserId(auth);
+        if (userId == null) {
+            return false;
+        }
+        if (userId.equals(customerId)) {
+            return true;
+        }
+        if (customerRepository != null) {
+            Optional<CustomerJpaEntity> customerOpt = customerRepository.findById(customerId);
+            return customerOpt.isPresent() && userId.equals(customerOpt.get().getUserId());
+        }
+        return false;
+    }
+
+    /**
+     * Authorizes appointment creation for branch staff OR for a customer booking their own appointment.
+     */
+    public boolean canCreateAppointment(UUID branchId, UUID customerId) {
+        if (branchId == null || customerId == null) {
+            return false;
+        }
+        if (isAuthorizedForBranch(branchId)) {
+            return true;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        return (hasRole(auth, "CUSTOMER") || hasRole(auth, "USER")) && isAuthorizedForOwnCustomer(customerId);
+    }
+
+    /**
+     * Returns true when caller holds any workshop staff or platform admin role.
+     */
+    public boolean isStaff() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        return hasRole(auth, "SUPERADMIN") || hasRole(auth, "ADMIN")
+                || hasRole(auth, "OWNER") || hasRole(auth, "WORKSHOP_ADMIN")
+                || hasRole(auth, "ADMIN_TALLER") || hasRole(auth, "SERVICE_ADVISOR")
+                || hasRole(auth, "ASESOR") || hasRole(auth, "TECHNICIAN")
+                || hasRole(auth, "MECANICO") || hasRole(auth, "BRANCH_MANAGER")
+                || hasRole(auth, "SECRETARY");
+    }
+
+    /**
+     * Authorizes creating/updating a vehicle for staff or for the owning customer (B2C).
+     */
+    public boolean canManageVehicle(UUID customerId) {
+        if (customerId == null) {
+            return false;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        if (hasRole(auth, "SUPERADMIN") || hasRole(auth, "ADMIN")
+                || hasRole(auth, "OWNER") || hasRole(auth, "WORKSHOP_ADMIN")
+                || hasRole(auth, "ADMIN_TALLER") || hasRole(auth, "SERVICE_ADVISOR")
+                || hasRole(auth, "ASESOR")) {
+            return true;
+        }
+        return (hasRole(auth, "CUSTOMER") || hasRole(auth, "CLIENTE") || hasRole(auth, "USER"))
+                && isAuthorizedForOwnCustomer(customerId);
+    }
+
+    /**
+     * Authorizes reading customer vehicles for workshop staff or for the owning customer (B2C).
+     */
+    public boolean canViewCustomerVehicles(UUID customerId) {
+        if (customerId == null) {
+            return false;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            return false;
+        }
+        if (canManageVehicle(customerId) || hasRole(auth, "TECHNICIAN") || hasRole(auth, "MECANICO")) {
+            return true;
+        }
+        return isAuthorizedForOwnCustomer(customerId);
     }
 
     /**

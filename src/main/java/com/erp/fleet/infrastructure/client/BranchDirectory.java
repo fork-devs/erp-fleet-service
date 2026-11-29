@@ -18,7 +18,7 @@ import java.util.UUID;
 public class BranchDirectory {
     private final RestClient client;
 
-    public BranchDirectory(@Value("${erp.tenant-service.url}") String baseUrl) {
+    public BranchDirectory(@Value("${erp.tenant.url:http://erp-tenant-service:8082}") String baseUrl) {
         var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(3)).build());
         factory.setReadTimeout(Duration.ofSeconds(4));

@@ -15,9 +15,11 @@ import com.erp.fleet.domain.model.AppointmentStatus;
 import com.erp.fleet.domain.port.AppointmentRepositoryPort;
 import com.erp.fleet.domain.port.AppointmentNotificationPort;
 import com.erp.fleet.domain.port.CustomerRepositoryPort;
+import com.erp.fleet.domain.port.OperatingHoursCheckPort;
 import com.erp.fleet.domain.port.UnitOfWork;
 import com.erp.fleet.domain.port.VehicleRepositoryPort;
 import com.erp.fleet.domain.valueobject.*;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -31,6 +33,7 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
     private final CustomerRepositoryPort customerRepository;
     private final VehicleRepositoryPort vehicleRepository;
     private final UnitOfWork unitOfWork;
+    private OperatingHoursCheckPort operatingHoursCheckPort;
     private final WorkshopAppointmentResources resources;
     private final AppointmentNotificationPort notifications;
 
@@ -46,6 +49,11 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
         this.customerRepository = customerRepository;
         this.vehicleRepository = vehicleRepository;
         this.unitOfWork = unitOfWork;
+    }
+
+    @Autowired(required = false)
+    public void setOperatingHoursCheckPort(OperatingHoursCheckPort operatingHoursCheckPort) {
+        this.operatingHoursCheckPort = operatingHoursCheckPort;
     }
 
     @Override
@@ -77,11 +85,14 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
                         .orElseThrow(() -> new VehicleNotFoundException(cmd.vehicleId().toString()))
                         .getCustomerId();
             }
-
             var customer = customerRepository.findById(customerId, tenantId)
                     .orElseThrow(() -> new CustomerNotFoundException(customerId.getValue().toString()));
-            if (cmd.sourceAlertId() == null && vehicleRepository.findById(vehicleId, tenantId).isEmpty()) {
-                throw new VehicleNotFoundException(cmd.vehicleId().toString());
+            if (cmd.sourceAlertId() == null) {
+                var vehicle = vehicleRepository.findById(vehicleId, tenantId)
+                        .orElseThrow(() -> new VehicleNotFoundException(cmd.vehicleId().toString()));
+                if (vehicle.getCustomerId() != null && !vehicle.getCustomerId().equals(customerId)) {
+                    throw new IllegalArgumentException("Vehicle does not belong to the specified customer");
+                }
             }
             Instant start = cmd.scheduledStart();
             Instant end = cmd.scheduledEnd() != null ? cmd.scheduledEnd() : start.plusSeconds(3600);
@@ -91,6 +102,10 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
             }
             if (!end.isAfter(start)) {
                 throw new IllegalArgumentException("La fecha de fin debe ser posterior a la fecha de inicio");
+            }
+            if (operatingHoursCheckPort != null) {
+                operatingHoursCheckPort.assertBranchBelongsToWorkshop(cmd.branchId(), cmd.tenantId());
+                operatingHoursCheckPort.assertBranchOpenForSlot(cmd.branchId(), start, end);
             }
 
             appointmentRepository.lockSchedule(tenantId, "vehicle:" + vehicleId.getValue());
@@ -116,23 +131,25 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
 
     @Override
     public AppointmentResult getById(UUID appointmentId, UUID tenantId) {
-        return unitOfWork.callInTransaction(() -> appointmentRepository
-                .findById(new AppointmentId(appointmentId), new TenantId(tenantId))
-                .map(AppointmentResult::from)
-                .orElseThrow(() -> new AppointmentNotFoundException(appointmentId.toString())));
+        return unitOfWork.callInTransaction(() -> {
+            Appointment appointment = appointmentRepository.findById(new AppointmentId(appointmentId), new TenantId(tenantId))
+                    .orElseThrow(() -> new AppointmentNotFoundException(appointmentId.toString()));
+            return AppointmentResult.from(appointment);
+        });
     }
 
     @Override
     public List<AppointmentResult> list(UUID tenantId, UUID branchId, UUID customerId, UUID vehicleId, String status) {
-        TenantId tId = new TenantId(tenantId);
-        BranchId bId = branchId != null ? new BranchId(branchId) : null;
-        CustomerId cId = customerId != null ? new CustomerId(customerId) : null;
-        VehicleId vId = vehicleId != null ? new VehicleId(vehicleId) : null;
-        AppointmentStatus st = (status != null && !status.trim().isEmpty())
-                ? AppointmentStatus.valueOf(status.trim().toUpperCase()) : null;
+        return unitOfWork.callInTransaction(() -> {
+            TenantId tId = new TenantId(tenantId);
+            BranchId bId = branchId != null ? new BranchId(branchId) : null;
+            CustomerId cId = customerId != null ? new CustomerId(customerId) : null;
+            VehicleId vId = vehicleId != null ? new VehicleId(vehicleId) : null;
+            AppointmentStatus st = AppointmentStatus.fromString(status);
 
-        return unitOfWork.callInTransaction(() -> appointmentRepository.findWithFilters(tId, bId, cId, vId, st)
-                .stream().map(AppointmentResult::from).toList());
+            List<Appointment> list = appointmentRepository.findWithFilters(tId, bId, cId, vId, st);
+            return list.stream().map(AppointmentResult::from).toList();
+        });
     }
 
     @Override
@@ -141,6 +158,8 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
             TenantId tenantId = new TenantId(cmd.tenantId());
             AppointmentId appointmentId = new AppointmentId(cmd.appointmentId());
             Appointment appointment = findForUpdate(cmd.appointmentId(), tenantId);
+            BranchId newBranchId = cmd.branchId() != null ? new BranchId(cmd.branchId()) : null;
+            BranchId selectedBranch = newBranchId == null ? appointment.getBranchId() : newBranchId;
 
             Instant start = cmd.scheduledStart();
             Instant end = cmd.scheduledEnd() != null ? cmd.scheduledEnd() : start.plusSeconds(3600);
@@ -148,15 +167,17 @@ public class AppointmentApplicationService implements ScheduleAppointmentUseCase
             if (!end.isAfter(start)) {
                 throw new IllegalArgumentException("La fecha de fin debe ser posterior a la fecha de inicio");
             }
+            if (operatingHoursCheckPort != null) {
+                operatingHoursCheckPort.assertBranchBelongsToWorkshop(selectedBranch.getValue(), cmd.tenantId());
+                operatingHoursCheckPort.assertBranchOpenForSlot(selectedBranch.getValue(), start, end);
+            }
 
             appointmentRepository.lockSchedule(tenantId, "vehicle:" + appointment.getVehicleId().getValue());
             if (appointmentRepository.hasOverlappingAppointment(tenantId, appointment.getVehicleId(), start, end, appointmentId)) {
                 throw new AppointmentConflictException("Existe un solapamiento de horario para el vehículo en la nueva fecha");
             }
 
-            BranchId newBranchId = cmd.branchId() != null ? new BranchId(cmd.branchId()) : null;
             if (appointment.getResources() != null) {
-                BranchId selectedBranch = newBranchId == null ? appointment.getBranchId() : newBranchId;
                 resources.reserve(tenantId, selectedBranch, appointment.getResources(), start, end, appointmentId);
             }
             appointment.reschedule(newBranchId, start, end, cmd.notes());
