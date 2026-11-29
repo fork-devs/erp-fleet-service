@@ -219,6 +219,7 @@ public class VehicleController {
 
     private VehicleResponse toResponse(VehicleResult r) {
         return new VehicleResponse(r.id(), r.tenantId(), r.customerId(), r.plate(),
-                r.brand(), r.model(), r.year(), r.vin(), r.validationStatus(), r.status(), r.createdAt());
+                r.brand(), r.model(), r.year(), r.vin(), r.validationStatus(), r.status(),
+                r.createdAt(), null, r.customerName(), r.customerPhone());
     }
 }
