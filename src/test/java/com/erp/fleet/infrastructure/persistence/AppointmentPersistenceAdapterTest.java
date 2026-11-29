@@ -90,7 +90,7 @@ class AppointmentPersistenceAdapterTest {
                 start, start.plusSeconds(3600), "SCHEDULED", "Notes", null, start, start
         );
 
-        when(repository.findWithFilters(eq(tenantId), eq(branchId), eq(customerId), eq(vehicleId), eq("SCHEDULED")))
+        when(repository.findByTenantIdOrderByScheduledStartAsc(eq(tenantId)))
                 .thenReturn(List.of(entity));
 
         List<Appointment> results = adapter.findWithFilters(
@@ -100,6 +100,11 @@ class AppointmentPersistenceAdapterTest {
 
         assertEquals(1, results.size());
         assertEquals(appointmentId, results.get(0).getId().getValue());
+
+        List<Appointment> branchOnly = adapter.findWithFilters(
+                new TenantId(tenantId), new BranchId(branchId), null, null, null
+        );
+        assertEquals(1, branchOnly.size());
     }
 
     @Test

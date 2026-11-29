@@ -31,20 +31,5 @@ public interface SpringDataAppointmentRepository extends JpaRepository<Appointme
             @Param("excludeId") UUID excludeId
     );
 
-    @Query("""
-        SELECT a FROM AppointmentJpaEntity a
-        WHERE a.tenantId = :tenantId
-          AND (:branchId IS NULL OR a.branchId = :branchId)
-          AND (:customerId IS NULL OR a.customerId = :customerId)
-          AND (:vehicleId IS NULL OR a.vehicleId = :vehicleId)
-          AND (:status IS NULL OR a.status = :status)
-        ORDER BY a.scheduledStart ASC
-    """)
-    List<AppointmentJpaEntity> findWithFilters(
-            @Param("tenantId") UUID tenantId,
-            @Param("branchId") UUID branchId,
-            @Param("customerId") UUID customerId,
-            @Param("vehicleId") UUID vehicleId,
-            @Param("status") String status
-    );
+    List<AppointmentJpaEntity> findByTenantIdOrderByScheduledStartAsc(UUID tenantId);
 }

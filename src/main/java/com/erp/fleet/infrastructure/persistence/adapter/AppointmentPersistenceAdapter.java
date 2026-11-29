@@ -44,7 +44,11 @@ public class AppointmentPersistenceAdapter implements AppointmentRepositoryPort 
         UUID vehicleUid = vehicleId != null ? vehicleId.getValue() : null;
         String statusStr = status != null ? status.name() : null;
 
-        return repo.findWithFilters(tenantId.getValue(), branchUid, customerUid, vehicleUid, statusStr).stream()
+        return repo.findByTenantIdOrderByScheduledStartAsc(tenantId.getValue()).stream()
+                .filter(a -> branchUid == null || branchUid.equals(a.getBranchId()))
+                .filter(a -> customerUid == null || customerUid.equals(a.getCustomerId()))
+                .filter(a -> vehicleUid == null || vehicleUid.equals(a.getVehicleId()))
+                .filter(a -> statusStr == null || statusStr.equals(a.getStatus()))
                 .map(AppointmentPersistenceMapper::toDomain)
                 .toList();
     }
