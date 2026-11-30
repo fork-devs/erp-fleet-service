@@ -177,14 +177,37 @@ public class VehicleController {
         }
         VehicleJpaEntity entity = vehicleRepository.findById(id)
                 .orElseThrow(() -> new VehicleNotFoundException("Vehicle not found: " + id));
+        String previousUrl = entity.getImageUrl();
         MediaUploadClient.UploadedMedia uploaded = mediaUploadClient.upload(file, "vehicles/" + id);
         entity.setImageUrl(uploaded.url());
         vehicleRepository.save(entity);
+        if (previousUrl != null && !previousUrl.equals(uploaded.url())) {
+            mediaUploadClient.deleteBestEffort(previousUrl);
+        }
         return ResponseEntity.ok(new VehicleResponse(
                 entity.getId(), entity.getTenantId(), entity.getCustomerId(), entity.getPlate(),
                 entity.getBrand(), entity.getModel(), entity.getYear(), entity.getVin(),
                 entity.getValidationStatus(), entity.getStatus(), entity.getCreatedAt(), entity.getImageUrl()
         ));
+    }
+
+    @DeleteMapping("/{id}/image")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR')")
+    @Transactional
+    @Operation(summary = "Delete vehicle image from Cloudflare R2")
+    public ResponseEntity<Void> deleteImage(@PathVariable UUID id) {
+        if (vehicleRepository == null) {
+            throw new IllegalStateException("Vehicle repository is not configured");
+        }
+        VehicleJpaEntity entity = vehicleRepository.findById(id)
+                .orElseThrow(() -> new VehicleNotFoundException("Vehicle not found: " + id));
+        String previousUrl = entity.getImageUrl();
+        entity.setImageUrl(null);
+        vehicleRepository.save(entity);
+        if (mediaUploadClient != null) {
+            mediaUploadClient.deleteBestEffort(previousUrl);
+        }
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/{id}")
