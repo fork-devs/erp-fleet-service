@@ -9,6 +9,8 @@ import com.erp.fleet.application.usecase.GetVehicleUseCase;
 import com.erp.fleet.application.usecase.RegisterCustomerUseCase;
 import com.erp.fleet.application.usecase.RetryValidationUseCase;
 import com.erp.fleet.application.usecase.UpdateCustomerUseCase;
+import com.erp.fleet.infrastructure.persistence.entity.CustomerJpaEntity;
+import com.erp.fleet.infrastructure.persistence.repository.SpringDataCustomerRepository;
 import com.erp.fleet.interfaces.rest.dto.request.RegisterCustomerRequest;
 import com.erp.fleet.interfaces.rest.dto.request.UpdateCustomerRequest;
 import com.erp.fleet.interfaces.rest.dto.response.CustomerResponse;
@@ -17,11 +19,15 @@ import com.erp.fleet.interfaces.rest.support.CurrentTenant;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -47,6 +53,9 @@ public class CustomerController {
     private final DeactivateCustomerUseCase deactivateCustomerUseCase;
     private final RetryValidationUseCase retryValidationUseCase;
     private final GetVehicleUseCase getVehicleUseCase;
+
+    @Autowired(required = false)
+    private SpringDataCustomerRepository customerRepository;
 
     public CustomerController(RegisterCustomerUseCase registerCustomerUseCase,
                               GetCustomerUseCase getCustomerUseCase,
@@ -86,6 +95,47 @@ public class CustomerController {
                 )
         );
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(result));
+    }
+
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Get authenticated customer's own profile")
+    public ResponseEntity<CustomerResponse> getMe(Authentication auth) {
+        if (auth == null || auth.getName() == null || customerRepository == null) {
+            return ResponseEntity.notFound().build();
+        }
+        UUID userId;
+        try {
+            userId = UUID.fromString(auth.getName().trim());
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.notFound().build();
+        }
+        return customerRepository.findFirstByUserId(userId)
+                .map(c -> getCustomerUseCase.getById(c.getId(), CurrentTenant.id()))
+                .map(this::toResponse)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    public record LinkCustomerUserRequest(@NotNull UUID userId) {}
+
+    @PatchMapping("/{id}/link-user")
+    @PreAuthorize("hasAnyRole('SUPERADMIN', 'ADMIN', 'WORKSHOP_ADMIN', 'ADMIN_TALLER', 'SERVICE_ADVISOR', 'ASESOR')")
+    @Operation(summary = "Link an auth userId to an existing customer profile")
+    public ResponseEntity<CustomerResponse> linkUser(
+            @PathVariable UUID id,
+            @Valid @RequestBody LinkCustomerUserRequest request) {
+        if (customerRepository == null) {
+            return ResponseEntity.notFound().build();
+        }
+        CustomerJpaEntity entity = customerRepository.findByIdAndTenantId(id, CurrentTenant.id())
+                .orElse(null);
+        if (entity == null) {
+            return ResponseEntity.notFound().build();
+        }
+        entity.setUserId(request.userId());
+        customerRepository.save(entity);
+        return ResponseEntity.ok(toResponse(getCustomerUseCase.getById(id, CurrentTenant.id())));
     }
 
     @GetMapping("/{id}")
