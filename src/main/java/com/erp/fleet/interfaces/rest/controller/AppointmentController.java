@@ -5,6 +5,8 @@ import com.erp.fleet.application.dto.command.ScheduleAppointmentCommand;
 import com.erp.fleet.application.dto.result.AppointmentResult;
 import com.erp.fleet.application.usecase.ManageAppointmentUseCase;
 import com.erp.fleet.application.usecase.ScheduleAppointmentUseCase;
+import com.erp.fleet.infrastructure.persistence.entity.CustomerJpaEntity;
+import com.erp.fleet.infrastructure.persistence.repository.SpringDataCustomerRepository;
 import com.erp.fleet.infrastructure.security.MultiTenancySecurityService;
 import com.erp.fleet.interfaces.rest.dto.request.CancelAppointmentRequest;
 import com.erp.fleet.interfaces.rest.dto.request.CreateAppointmentRequest;
@@ -19,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -37,6 +40,9 @@ public class AppointmentController {
 
     @Autowired(required = false)
     private MultiTenancySecurityService securityService;
+
+    @Autowired(required = false)
+    private SpringDataCustomerRepository customerRepository;
 
     public AppointmentController(ScheduleAppointmentUseCase scheduleAppointmentUseCase,
                                  ManageAppointmentUseCase manageAppointmentUseCase) {
@@ -84,6 +90,31 @@ public class AppointmentController {
         }
         List<AppointmentResult> results = manageAppointmentUseCase.list(
                 CurrentTenant.id(), branchId, customerId, vehicleId, status
+        );
+        return ResponseEntity.ok(results.stream().map(AppointmentResponse::from).toList());
+    }
+
+    @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
+    @Transactional(readOnly = true)
+    @Operation(summary = "List authenticated customer's own appointments")
+    public ResponseEntity<List<AppointmentResponse>> listMyAppointments(
+            Authentication auth,
+            @RequestParam(required = false) String status) {
+        if (auth == null || auth.getName() == null) {
+            return ResponseEntity.ok(List.of());
+        }
+        UUID userId;
+        try {
+            userId = UUID.fromString(auth.getName().trim());
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.ok(List.of());
+        }
+        UUID customerId = customerRepository != null
+                ? customerRepository.findFirstByUserId(userId).map(CustomerJpaEntity::getId).orElse(userId)
+                : userId;
+        List<AppointmentResult> results = manageAppointmentUseCase.list(
+                CurrentTenant.id(), null, customerId, null, status
         );
         return ResponseEntity.ok(results.stream().map(AppointmentResponse::from).toList());
     }
