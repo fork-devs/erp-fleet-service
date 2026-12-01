@@ -17,6 +17,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -26,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -75,7 +77,8 @@ public class AppointmentController {
             @RequestParam(required = false) UUID branchId,
             @RequestParam(required = false) UUID customerId,
             @RequestParam(required = false) UUID vehicleId,
-            @RequestParam(required = false) String status
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Instant updatedSince
     ) {
         if (branchId == null && customerId == null && vehicleId == null) {
             throw new IllegalArgumentException("At least one filter (branchId, customerId, or vehicleId) is required");
@@ -91,7 +94,9 @@ public class AppointmentController {
         List<AppointmentResult> results = manageAppointmentUseCase.list(
                 CurrentTenant.id(), branchId, customerId, vehicleId, status
         );
-        return ResponseEntity.ok(results.stream().map(AppointmentResponse::from).toList());
+        return ResponseEntity.ok(results.stream()
+                .filter(a -> updatedSince == null || !lastUpdatedAt(a).isBefore(updatedSince))
+                .map(AppointmentResponse::from).toList());
     }
 
     @GetMapping("/me")
@@ -100,7 +105,8 @@ public class AppointmentController {
     @Operation(summary = "List authenticated customer's own appointments")
     public ResponseEntity<List<AppointmentResponse>> listMyAppointments(
             Authentication auth,
-            @RequestParam(required = false) String status) {
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Instant updatedSince) {
         if (auth == null || auth.getName() == null) {
             return ResponseEntity.ok(List.of());
         }
@@ -116,7 +122,9 @@ public class AppointmentController {
         List<AppointmentResult> results = manageAppointmentUseCase.list(
                 CurrentTenant.id(), null, customerId, null, status
         );
-        return ResponseEntity.ok(results.stream().map(AppointmentResponse::from).toList());
+        return ResponseEntity.ok(results.stream()
+                .filter(a -> updatedSince == null || !lastUpdatedAt(a).isBefore(updatedSince))
+                .map(AppointmentResponse::from).toList());
     }
 
     @GetMapping("/{id}")
@@ -130,7 +138,9 @@ public class AppointmentController {
                 && !securityService.isAuthorizedForOwnCustomer(result.customerId())) {
             throw new AccessDeniedException("Access denied for appointment: " + id);
         }
-        return ResponseEntity.ok(AppointmentResponse.from(result));
+        return ResponseEntity.ok()
+                .eTag(computeETag(result))
+                .body(AppointmentResponse.from(result));
     }
 
     @PutMapping("/{id}")
@@ -138,8 +148,15 @@ public class AppointmentController {
     @Operation(summary = "Reschedule appointment")
     public ResponseEntity<AppointmentResponse> reschedule(
             @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
             @Valid @RequestBody UpdateAppointmentRequest request
     ) {
+        if (ifMatch != null && !ifMatch.isBlank()) {
+            AppointmentResult existing = manageAppointmentUseCase.getById(id, CurrentTenant.id());
+            if (!ifMatch.trim().equals(computeETag(existing))) {
+                return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED).build();
+            }
+        }
         RescheduleAppointmentCommand command = new RescheduleAppointmentCommand(
                 id,
                 CurrentTenant.id(),
@@ -149,7 +166,20 @@ public class AppointmentController {
                 request.notes()
         );
         AppointmentResult result = manageAppointmentUseCase.reschedule(command);
-        return ResponseEntity.ok(AppointmentResponse.from(result));
+        return ResponseEntity.ok()
+                .eTag(computeETag(result))
+                .body(AppointmentResponse.from(result));
+    }
+
+    private static Instant lastUpdatedAt(AppointmentResult result) {
+        if (result.updatedAt() != null) {
+            return result.updatedAt();
+        }
+        return result.createdAt() != null ? result.createdAt() : Instant.EPOCH;
+    }
+
+    private static String computeETag(AppointmentResult result) {
+        return "\"" + lastUpdatedAt(result).toEpochMilli() + "-" + result.status() + "\"";
     }
 
     @PostMapping("/{id}/confirm")
