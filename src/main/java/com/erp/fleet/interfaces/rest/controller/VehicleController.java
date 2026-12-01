@@ -23,6 +23,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -36,12 +37,15 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -109,36 +113,45 @@ public class VehicleController {
         if (securityService != null && !securityService.canViewCustomerVehicles(result.customerId())) {
             throw new AccessDeniedException("Access denied for vehicle: " + id);
         }
-        return ResponseEntity.ok(toResponse(result));
+        return ResponseEntity.ok()
+                .eTag(computeETag(result))
+                .body(toResponse(result));
     }
 
     @GetMapping
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "List active vehicles (all for workshop staff, or filtered by customerId)")
-    public ResponseEntity<List<VehicleResponse>> listAll(@RequestParam(required = false) UUID customerId) {
+    public ResponseEntity<List<VehicleResponse>> listAll(
+            @RequestParam(required = false) UUID customerId,
+            @RequestParam(required = false) Instant updatedSince) {
         if (customerId != null) {
             if (securityService != null && !securityService.canViewCustomerVehicles(customerId)) {
                 throw new AccessDeniedException("Access denied for customer vehicles: " + customerId);
             }
             return ResponseEntity.ok(getVehicleUseCase.listByCustomer(customerId, CurrentTenant.id()).stream()
+                    .filter(v -> updatedSince == null || (v.createdAt() != null && !v.createdAt().isBefore(updatedSince)))
                     .map(this::toResponse).collect(Collectors.toList()));
         }
         if (customerId == null && securityService != null && !securityService.isStaff()) {
             throw new AccessDeniedException("Customers can only list their own vehicles");
         }
         return ResponseEntity.ok(getVehicleUseCase.listAll(CurrentTenant.id()).stream()
+                .filter(v -> updatedSince == null || (v.createdAt() != null && !v.createdAt().isBefore(updatedSince)))
                 .map(this::toResponse).collect(Collectors.toList()));
     }
 
     @GetMapping("/me")
     @PreAuthorize("isAuthenticated()")
     @Operation(summary = "List authenticated customer's own vehicles")
-    public ResponseEntity<List<VehicleResponse>> listMyVehicles(Authentication auth) {
+    public ResponseEntity<List<VehicleResponse>> listMyVehicles(
+            Authentication auth,
+            @RequestParam(required = false) Instant updatedSince) {
         UUID userId = UUID.fromString(auth.getName().trim());
         UUID customerId = customerRepository != null
                 ? customerRepository.findFirstByUserId(userId).map(CustomerJpaEntity::getId).orElse(userId)
                 : userId;
         return ResponseEntity.ok(getVehicleUseCase.listByCustomer(customerId, CurrentTenant.id()).stream()
+                .filter(v -> updatedSince == null || (v.createdAt() != null && !v.createdAt().isBefore(updatedSince)))
                 .map(this::toResponse).collect(Collectors.toList()));
     }
 
@@ -155,14 +168,26 @@ public class VehicleController {
     @Operation(summary = "Update vehicle technical details")
     public ResponseEntity<VehicleResponse> update(
             @PathVariable UUID id,
+            @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String ifMatch,
             @RequestBody UpdateVehicleRequest request) {
         VehicleResult existing = getVehicleUseCase.getById(id, CurrentTenant.id());
         if (securityService != null && !securityService.canManageVehicle(existing.customerId())) {
             throw new AccessDeniedException("Access denied for updating vehicle: " + id);
         }
+        if (ifMatch != null && !ifMatch.isBlank() && !ifMatch.trim().equals(computeETag(existing))) {
+            return ResponseEntity.status(HttpStatus.PRECONDITION_FAILED).build();
+        }
         VehicleResult result = updateVehicleUseCase.update(
                 new UpdateVehicleCommand(id, CurrentTenant.id(), request.brand(), request.model(), request.year(), request.vin()));
-        return ResponseEntity.ok(toResponse(result));
+        return ResponseEntity.ok()
+                .eTag(computeETag(result))
+                .body(toResponse(result));
+    }
+
+    private static String computeETag(VehicleResult result) {
+        long ts = result.createdAt() != null ? result.createdAt().toEpochMilli() : 0L;
+        int fieldsHash = Objects.hash(result.brand(), result.model(), result.year(), result.vin());
+        return "\"" + ts + "-" + result.status() + "-" + fieldsHash + "\"";
     }
 
     @PutMapping(value = "/{id}/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
